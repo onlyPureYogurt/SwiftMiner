@@ -61,6 +61,39 @@ final class DropsServiceTests: XCTestCase {
         XCTAssertEqual(merged[0].drops[0].progress?.currentMinutes, 45)
     }
     
+    func testDuplicateProgressKeepsExplicitButNotInferredClaimFlags() {
+        let start = Date(timeIntervalSince1970: 10_000)
+        let campaign = Campaign(
+            id: "campaign", name: "Campaign", game: Game(id: "game", name: "Game"),
+            status: .active, startDate: start, endDate: start.addingTimeInterval(7_200),
+            drops: [Drop(id: "drop", name: "Drop", requiredMinutes: 60, benefitID: "pack")]
+        )
+        let auth = TwitchAuthService(clientId: "test_client", tokenStore: TestTokenStore())
+        let api = TwitchAPIClient(authService: auth, clientId: "test_client", persistsCampaignCaches: false)
+
+        func row(minutes: Int, claimed: Bool? = nil) -> [String: Any] {
+            var data: [String: Any] = ["currentMinutesWatched": minutes, "dropInstanceID": "instance"]
+            data["isClaimed"] = claimed
+            return ["id": "drop", "name": "Drop", "requiredMinutesWatched": 60, "self": data]
+        }
+
+        let complete = row(minutes: 60)
+        for flag in [false, nil] as [Bool?] {
+            let partial = row(minutes: 45, claimed: flag)
+            for rows in [[partial, complete], [complete, partial]] {
+                let snapshot = InventorySnapshot(
+                    accountId: "account", benefitIDs: ["pack"],
+                    benefitAwardedAt: ["pack": start.addingTimeInterval(4_000)],
+                    progress: api.parseDropProgress(from: [["id": campaign.id, "timeBasedDrops": rows]])
+                )
+                let drop = DropsService.mergeInventory(snapshot, into: [campaign])[0].drops[0]
+                XCTAssertEqual(drop.progress?.currentMinutes, 60)
+                XCTAssertEqual(drop.isClaimed, flag == nil)
+                XCTAssertEqual(drop.isClaimable, flag == false)
+            }
+        }
+    }
+
     /// A previously claimed generic lootbox can be reused by a later campaign.
     /// The catalogue may contain only the latest occurrence of its benefit ID.
     func testIncompleteUniqueBenefitRemainsUnclaimedDespiteHistoricalAward() {

@@ -318,10 +318,7 @@ extension TwitchAPIClient {
                 else { continue }
 
                 let currentMinutes = selfDict["currentMinutesWatched"] as? Int ?? 0
-                // A part-watched drop cannot have been claimed, so a missing flag is only
-                // ambiguous when the minutes do not settle it.
-                let isPartWatched = currentMinutes > 0 && currentMinutes < requiredMinutes
-                let isClaimed = selfDict["isClaimed"] as? Bool ?? (isPartWatched ? false : nil)
+                let isClaimed = selfDict["isClaimed"] as? Bool
                 let dropInstanceId = selfDict["dropInstanceID"] as? String
 
                 // Twitch can omit dropInstanceID while a drop is still earning. Keep those

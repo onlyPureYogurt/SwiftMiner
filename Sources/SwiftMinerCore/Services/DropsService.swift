@@ -207,6 +207,14 @@ public actor DropsService {
             uniquingKeysWith: Self.preferredProgress
         )
 
+        // Infer from minutes only after duplicates have been combined. A partial
+        // row alone cannot rule out a claim on a completed row for the same drop.
+        func claimStatus(for dropID: String) -> Bool? {
+            guard let progress = progressByDropId[dropID] else { return nil }
+            if let claimed = progress.reportedIsClaimed { return claimed }
+            return progress.currentMinutes > 0 && !progress.isComplete ? false : nil
+        }
+
         // A dated award can identify a missing tier only if exactly one drop could
         // have received it. Explicitly unclaimed rows cannot be that drop. A confirmed
         // row remains a possible recipient, even when its siblings are absent.
@@ -219,7 +227,7 @@ public actor DropsService {
                     guard let date = snapshot.benefitAwardedAt[benefit],
                           date >= campaign.startDate, date <= campaign.endDate,
                           drop.isTimeActive(at: date),
-                          progressByDropId[drop.id]?.reportedIsClaimed != false else { continue }
+                          claimStatus(for: drop.id) != false else { continue }
                     possibleRecipients[benefit, default: []].insert(drop.id)
                 }
             }
@@ -233,7 +241,7 @@ public actor DropsService {
                     guard let drops = dropsPerBenefit[benefit] else { return false }
                     // An explicit per-drop claim flag disambiguates a reused benefit even
                     // when its older recipient is no longer in the campaign catalogue.
-                    if let isClaimed = progressByDropId[drop.id]?.reportedIsClaimed { return isClaimed }
+                    if let isClaimed = claimStatus(for: drop.id) { return isClaimed }
                     if drops.count == 1 {
                         // A historical award predating this drop cannot prove this
                         // occurrence was claimed. Preserve the undated fallback and
@@ -295,10 +303,15 @@ public actor DropsService {
         if current.isClaimed != candidate.isClaimed {
             return candidate.isClaimed ? candidate : current
         }
+        var preferred: Progress
         if current.currentMinutes != candidate.currentMinutes {
-            return candidate.currentMinutes > current.currentMinutes ? candidate : current
+            preferred = candidate.currentMinutes > current.currentMinutes ? candidate : current
+        } else {
+            preferred = candidate.lastUpdated > current.lastUpdated ? candidate : current
         }
-        return candidate.lastUpdated > current.lastUpdated ? candidate : current
+        // A missing flag must not erase an explicit false from another row.
+        preferred.reportedIsClaimed = current.reportedIsClaimed ?? candidate.reportedIsClaimed
+        return preferred
     }
 
     /// Fetch current inventory (drops in progress)
